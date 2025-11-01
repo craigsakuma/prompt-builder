@@ -1,38 +1,73 @@
 #!/usr/bin/env python3
 """
-Interactive CLI Prompt Builder
-Helps construct well-structured prompts with various components
+Interactive CLI Prompt Builder with Markdown Components
+Constructs prompts from pre-built components stored in markdown files
 """
 
 import os
 import sys
+import re
 from dataclasses import dataclass, field
 from typing import List, Optional
-import json
+from pathlib import Path
+
+
+@dataclass
+class Component:
+    """Represents a prompt component"""
+    name: str
+    description: str
+    content: str
+    file_path: str
 
 
 @dataclass
 class PromptComponents:
-    """Storage for prompt components"""
-    role: str = ""
-    task: str = ""
-    context: List[str] = field(default_factory=list)
-    constraints: List[str] = field(default_factory=list)
-    examples: List[str] = field(default_factory=list)
-    output_format: str = ""
-    tone: str = ""
-    additional_instructions: List[str] = field(default_factory=list)
+    """Storage for selected prompt components"""
+    role: Optional[Component] = None
+    task: Optional[Component] = None
+    context: List[Component] = field(default_factory=list)
+    constraints: List[Component] = field(default_factory=list)
+    examples: List[Component] = field(default_factory=list)
+    output_format: Optional[Component] = None
+    tone: Optional[Component] = None
 
 
 class PromptBuilder:
-    def __init__(self):
+    def __init__(self, base_path: str = None):
+        # Default to prompt_components in parent directory of this script
+        if base_path is None:
+            script_dir = Path(__file__).parent.parent
+            base_path = script_dir / "prompt_components"
+        self.base_path = Path(base_path)
         self.components = PromptComponents()
+        self.component_folders = {
+            "role": "Role",
+            "task": "Task",
+            "context": "Context",
+            "constraints": "Constraints",
+            "examples": "Examples",
+            "output_format": "Output Format",
+            "tone": "Tone"
+        }
+        self.prompts_folder = self.base_path / "full_prompts"
         self.templates = {
             "basic": "Basic prompt (task only)",
             "detailed": "Detailed prompt (role, task, context, constraints)",
             "advanced": "Advanced prompt (all components)",
             "custom": "Custom (choose your components)"
         }
+        self.ensure_folders_exist()
+    
+    def ensure_folders_exist(self):
+        """Create component folders if they don't exist"""
+        self.base_path.mkdir(parents=True, exist_ok=True)
+        
+        for folder in self.component_folders.keys():
+            folder_path = self.base_path / folder
+            folder_path.mkdir(exist_ok=True)
+        
+        self.prompts_folder.mkdir(exist_ok=True)
     
     def clear_screen(self):
         """Clear the terminal screen"""
@@ -41,7 +76,7 @@ class PromptBuilder:
     def display_header(self):
         """Display the tool header"""
         print("=" * 70)
-        print(" 🔧 PROMPT BUILDER - Craft Better Prompts ".center(70))
+        print(" 🔧 PROMPT BUILDER - Component-Based System ".center(70))
         print("=" * 70)
         print()
     
@@ -51,13 +86,9 @@ class PromptBuilder:
         print("-" * 40)
         print("1. Start New Prompt")
         print("2. Load Prompt from File")
-        print("3. View Current Prompt")
-        print("4. Edit Components")
-        print("5. Generate Final Prompt")
-        print("6. Save Prompt to File")
-        print("7. Clear All")
-        print("8. Help & Tips")
-        print("9. Exit")
+        print("3. Browse/Edit Components")
+        print("4. Help & Tips")
+        print("5. Exit")
         print("-" * 40)
     
     def get_input(self, prompt: str, multiline: bool = False) -> str:
@@ -70,10 +101,158 @@ class PromptBuilder:
         while True:
             line = input()
             if line == "" and len(lines) > 0 and lines[-1] == "":
-                lines.pop()  # Remove the last empty line
+                lines.pop()
                 break
             lines.append(line)
         return "\n".join(lines).strip()
+    
+    def parse_markdown_component(self, file_path: Path) -> Optional[Component]:
+        """Parse a markdown file to extract description and content"""
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            # Look for description in format: <!-- description: ... -->
+            desc_match = re.search(r'<!--\s*description:\s*(.+?)\s*-->', content, re.IGNORECASE)
+            description = desc_match.group(1).strip() if desc_match else "No description"
+            
+            # Get the name from filename
+            name = file_path.stem
+            
+            return Component(
+                name=name,
+                description=description,
+                content=content,
+                file_path=str(file_path)
+            )
+        except Exception as e:
+            print(f"⚠️  Error reading {file_path}: {e}")
+            return None
+    
+    def load_components_from_folder(self, folder_name: str) -> List[Component]:
+        """Load all markdown components from a specific folder"""
+        folder_path = self.base_path / folder_name
+        components = []
+        
+        if not folder_path.exists():
+            return components
+        
+        for md_file in sorted(folder_path.glob("*.md")):
+            component = self.parse_markdown_component(md_file)
+            if component:
+                components.append(component)
+        
+        return components
+    
+    def display_component_list(self, components: List[Component], component_type: str) -> None:
+        """Display a list of available components"""
+        print(f"\n📚 Available {component_type} Components:")
+        print("-" * 60)
+        
+        if not components:
+            print("  No components found.")
+            return
+        
+        for i, comp in enumerate(components, 1):
+            print(f"{i}. {comp.name}")
+            print(f"   └─ {comp.description}")
+        
+        print(f"{len(components) + 1}. Write custom {component_type.lower()}")
+        print(f"{len(components) + 2}. Skip this component")
+        print("-" * 60)
+    
+    def select_component(self, component_type: str, allow_multiple: bool = False) -> List[Component]:
+        """Let user select one or more components of a specific type"""
+        folder_name = component_type.lower().replace(" ", "_")
+        components = self.load_components_from_folder(folder_name)
+        
+        print(f"\n{'='*60}")
+        print(f" Selecting: {component_type.upper()} ".center(60, "="))
+        print(f"{'='*60}")
+        
+        selected = []
+        
+        while True:
+            self.display_component_list(components, component_type)
+            
+            if allow_multiple and selected:
+                print(f"\n✓ Already selected: {len(selected)} component(s)")
+            
+            choice = input(f"\nSelect {'a' if allow_multiple else 'one'} {component_type.lower()} component: ").strip()
+            
+            try:
+                idx = int(choice) - 1
+                
+                # Custom component
+                if idx == len(components):
+                    custom_content = self.get_input(f"Enter custom {component_type.lower()}", multiline=True)
+                    if custom_content:
+                        # Ask if they want to save
+                        save_choice = input("Save this component for future use? (y/n): ").strip().lower()
+                        if save_choice == 'y':
+                            self.save_custom_component(component_type, custom_content)
+                        
+                        custom_comp = Component(
+                            name="Custom",
+                            description="User-created component",
+                            content=custom_content,
+                            file_path=""
+                        )
+                        selected.append(custom_comp)
+                
+                # Skip component
+                elif idx == len(components) + 1:
+                    break
+                
+                # Select existing component
+                elif 0 <= idx < len(components):
+                    selected.append(components[idx])
+                    print(f"✓ Selected: {components[idx].name}")
+                else:
+                    print("❌ Invalid selection. Try again.")
+                    continue
+                
+                # If not allowing multiple, break after first selection
+                if not allow_multiple and selected:
+                    break
+                
+                # Ask if they want to add more
+                if allow_multiple and selected:
+                    more = input("Add another component? (y/n): ").strip().lower()
+                    if more != 'y':
+                        break
+            
+            except ValueError:
+                print("❌ Invalid input. Please enter a number.")
+        
+        return selected
+    
+    def save_custom_component(self, component_type: str, content: str):
+        """Save a custom component to a markdown file"""
+        name = input("Enter a name for this component: ").strip()
+        if not name:
+            name = "custom_component"
+        
+        # Sanitize filename
+        name = re.sub(r'[^\w\s-]', '', name).strip().replace(' ', '_')
+        
+        description = input("Enter a brief description: ").strip()
+        if not description:
+            description = "Custom component"
+        
+        folder_name = component_type.lower().replace(" ", "_")
+        folder_path = self.base_path / folder_name
+        file_path = folder_path / f"{name}.md"
+        
+        # Create markdown content with description
+        md_content = f"<!-- description: {description} -->\n\n{content}"
+        
+        try:
+            with open(file_path, 'w', encoding='utf-8') as f:
+                f.write(md_content)
+            print(f"✅ Component saved to: {file_path}")
+        except Exception as e:
+            print(f"❌ Error saving component: {e}")
     
     def choose_template(self) -> str:
         """Let user choose a prompt template"""
@@ -96,364 +275,408 @@ class PromptBuilder:
         print("❌ Invalid choice. Using 'basic' template.")
         return "basic"
     
-    def build_basic(self):
-        """Build a basic prompt"""
-        print("\n📝 Basic Prompt Builder")
-        print("-" * 40)
-        self.components.task = self.get_input("What task do you want to accomplish?", multiline=True)
-    
-    def build_detailed(self):
-        """Build a detailed prompt"""
-        print("\n📝 Detailed Prompt Builder")
-        print("-" * 40)
+    def build_prompt_from_template(self, template: str):
+        """Build prompt based on selected template"""
+        print(f"\n🔨 Building {template.upper()} prompt...")
         
-        self.components.role = self.get_input("What role should the AI assume? (e.g., 'expert Python developer')")
-        self.components.task = self.get_input("What task do you want to accomplish?", multiline=True)
+        if template == "basic":
+            # Only task
+            tasks = self.select_component("Task", allow_multiple=False)
+            if tasks:
+                self.components.task = tasks[0]
         
-        print("\n➕ Add context (optional, press Enter to skip):")
-        while True:
-            context = self.get_input("Context item (or press Enter when done)")
-            if not context:
-                break
-            self.components.context.append(context)
+        elif template == "detailed":
+            # Role, task, context, constraints
+            roles = self.select_component("Role", allow_multiple=False)
+            if roles:
+                self.components.role = roles[0]
+            
+            tasks = self.select_component("Task", allow_multiple=False)
+            if tasks:
+                self.components.task = tasks[0]
+            
+            self.components.context = self.select_component("Context", allow_multiple=True)
+            self.components.constraints = self.select_component("Constraints", allow_multiple=True)
         
-        print("\n🚫 Add constraints (optional, press Enter to skip):")
-        while True:
-            constraint = self.get_input("Constraint (or press Enter when done)")
-            if not constraint:
-                break
-            self.components.constraints.append(constraint)
-    
-    def build_advanced(self):
-        """Build an advanced prompt with all components"""
-        self.build_detailed()
+        elif template == "advanced":
+            # All components
+            roles = self.select_component("Role", allow_multiple=False)
+            if roles:
+                self.components.role = roles[0]
+            
+            tasks = self.select_component("Task", allow_multiple=False)
+            if tasks:
+                self.components.task = tasks[0]
+            
+            self.components.context = self.select_component("Context", allow_multiple=True)
+            self.components.constraints = self.select_component("Constraints", allow_multiple=True)
+            self.components.examples = self.select_component("Examples", allow_multiple=True)
+            
+            output_formats = self.select_component("Output Format", allow_multiple=False)
+            if output_formats:
+                self.components.output_format = output_formats[0]
+            
+            tones = self.select_component("Tone", allow_multiple=False)
+            if tones:
+                self.components.tone = tones[0]
         
-        print("\n📚 Add examples (optional, press Enter to skip):")
-        while True:
-            example = self.get_input("Example (or press Enter when done)", multiline=True)
-            if not example:
-                break
-            self.components.examples.append(example)
-        
-        self.components.output_format = self.get_input(
-            "Desired output format (e.g., 'JSON', 'markdown', 'step-by-step')"
-        )
-        
-        self.components.tone = self.get_input(
-            "Desired tone (e.g., 'professional', 'casual', 'technical')"
-        )
-        
-        print("\n➕ Additional instructions (optional, press Enter to skip):")
-        while True:
-            instruction = self.get_input("Instruction (or press Enter when done)")
-            if not instruction:
-                break
-            self.components.additional_instructions.append(instruction)
-    
-    def build_custom(self):
-        """Build a custom prompt by selecting components"""
-        print("\n🎨 Custom Prompt Builder")
-        print("-" * 40)
-        print("Select which components to include:")
-        print("1. Role")
-        print("2. Task")
-        print("3. Context")
-        print("4. Constraints")
-        print("5. Examples")
-        print("6. Output Format")
-        print("7. Tone")
-        print("8. Additional Instructions")
-        print("-" * 40)
-        
-        choices = input("Enter component numbers (comma-separated, e.g., '1,2,3'): ").strip()
-        selected = [int(x.strip()) for x in choices.split(",") if x.strip().isdigit()]
-        
-        if 1 in selected:
-            self.components.role = self.get_input("Role")
-        if 2 in selected:
-            self.components.task = self.get_input("Task", multiline=True)
-        if 3 in selected:
-            print("\n➕ Add context:")
-            while True:
-                context = self.get_input("Context item (or press Enter when done)")
-                if not context:
-                    break
-                self.components.context.append(context)
-        if 4 in selected:
-            print("\n🚫 Add constraints:")
-            while True:
-                constraint = self.get_input("Constraint (or press Enter when done)")
-                if not constraint:
-                    break
-                self.components.constraints.append(constraint)
-        if 5 in selected:
-            print("\n📚 Add examples:")
-            while True:
-                example = self.get_input("Example (or press Enter when done)", multiline=True)
-                if not example:
-                    break
-                self.components.examples.append(example)
-        if 6 in selected:
-            self.components.output_format = self.get_input("Output format")
-        if 7 in selected:
-            self.components.tone = self.get_input("Tone")
-        if 8 in selected:
-            print("\n➕ Additional instructions:")
-            while True:
-                instruction = self.get_input("Instruction (or press Enter when done)")
-                if not instruction:
-                    break
-                self.components.additional_instructions.append(instruction)
+        elif template == "custom":
+            # Let user choose which components
+            print("\n🎨 Custom Prompt Builder")
+            print("-" * 40)
+            print("Select which components to include:")
+            print("1. Role")
+            print("2. Task")
+            print("3. Context")
+            print("4. Constraints")
+            print("5. Examples")
+            print("6. Output Format")
+            print("7. Tone")
+            print("-" * 40)
+            
+            choices = input("Enter component numbers (comma-separated, e.g., '1,2,3'): ").strip()
+            selected = [int(x.strip()) for x in choices.split(",") if x.strip().isdigit()]
+            
+            if 1 in selected:
+                roles = self.select_component("Role", allow_multiple=False)
+                if roles:
+                    self.components.role = roles[0]
+            
+            if 2 in selected:
+                tasks = self.select_component("Task", allow_multiple=False)
+                if tasks:
+                    self.components.task = tasks[0]
+            
+            if 3 in selected:
+                self.components.context = self.select_component("Context", allow_multiple=True)
+            
+            if 4 in selected:
+                self.components.constraints = self.select_component("Constraints", allow_multiple=True)
+            
+            if 5 in selected:
+                self.components.examples = self.select_component("Examples", allow_multiple=True)
+            
+            if 6 in selected:
+                output_formats = self.select_component("Output Format", allow_multiple=False)
+                if output_formats:
+                    self.components.output_format = output_formats[0]
+            
+            if 7 in selected:
+                tones = self.select_component("Tone", allow_multiple=False)
+                if tones:
+                    self.components.tone = tones[0]
     
     def start_new_prompt(self):
         """Start building a new prompt"""
+        # Clear existing components
+        self.components = PromptComponents()
+        
         template = self.choose_template()
+        self.build_prompt_from_template(template)
         
-        if template == "basic":
-            self.build_basic()
-        elif template == "detailed":
-            self.build_detailed()
-        elif template == "advanced":
-            self.build_advanced()
-        elif template == "custom":
-            self.build_custom()
-        
-        print("\n✅ Prompt components added successfully!")
-    
-    def view_current_prompt(self):
-        """Display the current prompt structure"""
-        print("\n👀 Current Prompt Components")
-        print("=" * 60)
-        
-        if self.components.role:
-            print(f"\n🎭 ROLE:\n{self.components.role}")
-        
-        if self.components.task:
-            print(f"\n📋 TASK:\n{self.components.task}")
-        
-        if self.components.context:
-            print("\n📍 CONTEXT:")
-            for i, ctx in enumerate(self.components.context, 1):
-                print(f"  {i}. {ctx}")
-        
-        if self.components.constraints:
-            print("\n🚫 CONSTRAINTS:")
-            for i, con in enumerate(self.components.constraints, 1):
-                print(f"  {i}. {con}")
-        
-        if self.components.examples:
-            print("\n📚 EXAMPLES:")
-            for i, ex in enumerate(self.components.examples, 1):
-                print(f"  {i}. {ex}")
-        
-        if self.components.output_format:
-            print(f"\n📤 OUTPUT FORMAT:\n{self.components.output_format}")
-        
-        if self.components.tone:
-            print(f"\n🎵 TONE:\n{self.components.tone}")
-        
-        if self.components.additional_instructions:
-            print("\n➕ ADDITIONAL INSTRUCTIONS:")
-            for i, inst in enumerate(self.components.additional_instructions, 1):
-                print(f"  {i}. {inst}")
-        
-        print("=" * 60)
-    
-    def edit_components(self):
-        """Edit existing prompt components"""
-        print("\n✏️  Edit Components")
-        print("-" * 40)
-        print("1. Role")
-        print("2. Task")
-        print("3. Context")
-        print("4. Constraints")
-        print("5. Examples")
-        print("6. Output Format")
-        print("7. Tone")
-        print("8. Additional Instructions")
-        print("9. Back to Main Menu")
-        print("-" * 40)
-        
-        choice = input("Select component to edit (1-9): ").strip()
-        
-        if choice == "1":
-            self.components.role = self.get_input("New role")
-        elif choice == "2":
-            self.components.task = self.get_input("New task", multiline=True)
-        elif choice == "3":
-            self.components.context = []
-            print("Re-enter context items:")
-            while True:
-                context = self.get_input("Context item (or press Enter when done)")
-                if not context:
-                    break
-                self.components.context.append(context)
-        elif choice == "4":
-            self.components.constraints = []
-            print("Re-enter constraints:")
-            while True:
-                constraint = self.get_input("Constraint (or press Enter when done)")
-                if not constraint:
-                    break
-                self.components.constraints.append(constraint)
-        elif choice == "5":
-            self.components.examples = []
-            print("Re-enter examples:")
-            while True:
-                example = self.get_input("Example (or press Enter when done)", multiline=True)
-                if not example:
-                    break
-                self.components.examples.append(example)
-        elif choice == "6":
-            self.components.output_format = self.get_input("New output format")
-        elif choice == "7":
-            self.components.tone = self.get_input("New tone")
-        elif choice == "8":
-            self.components.additional_instructions = []
-            print("Re-enter additional instructions:")
-            while True:
-                instruction = self.get_input("Instruction (or press Enter when done)")
-                if not instruction:
-                    break
-                self.components.additional_instructions.append(instruction)
+        # Display the constructed prompt
+        self.display_constructed_prompt()
     
     def generate_final_prompt(self) -> str:
-        """Generate the final prompt text"""
+        """Generate the final prompt text from selected components"""
         sections = []
         
         if self.components.role:
-            sections.append(f"You are {self.components.role}.")
+            sections.append(self.components.role.content)
         
         if self.components.task:
-            sections.append(f"{self.components.task}")
+            sections.append(self.components.task.content)
         
         if self.components.context:
-            context_text = "Context:\n" + "\n".join(f"- {ctx}" for ctx in self.components.context)
-            sections.append(context_text)
+            for ctx in self.components.context:
+                sections.append(ctx.content)
         
         if self.components.constraints:
-            constraints_text = "Constraints:\n" + "\n".join(f"- {con}" for con in self.components.constraints)
-            sections.append(constraints_text)
+            for con in self.components.constraints:
+                sections.append(con.content)
         
         if self.components.examples:
-            examples_text = "Examples:\n" + "\n\n".join(f"Example {i}:\n{ex}" for i, ex in enumerate(self.components.examples, 1))
-            sections.append(examples_text)
+            for ex in self.components.examples:
+                sections.append(ex.content)
         
         if self.components.output_format:
-            sections.append(f"Output Format: {self.components.output_format}")
+            sections.append(self.components.output_format.content)
         
         if self.components.tone:
-            sections.append(f"Please use a {self.components.tone} tone.")
-        
-        if self.components.additional_instructions:
-            additional_text = "Additional Instructions:\n" + "\n".join(f"- {inst}" for inst in self.components.additional_instructions)
-            sections.append(additional_text)
+            sections.append(self.components.tone.content)
         
         return "\n\n".join(sections)
     
-    def display_final_prompt(self):
-        """Display the final generated prompt"""
+    def display_constructed_prompt(self):
+        """Display the constructed prompt for review"""
         prompt = self.generate_final_prompt()
         
         if not prompt.strip():
-            print("\n❌ No prompt components have been added yet!")
+            print("\n❌ No components selected. Prompt is empty.")
             return
         
         print("\n" + "=" * 70)
-        print(" 🎉 FINAL PROMPT ".center(70, "="))
+        print(" 🎉 CONSTRUCTED PROMPT ".center(70, "="))
         print("=" * 70)
         print()
         print(prompt)
         print()
         print("=" * 70)
         
-        # Copy to clipboard option
-        copy_choice = input("\nCopy to clipboard? (y/n): ").strip().lower()
-        if copy_choice == 'y':
-            try:
-                import pyperclip
-                pyperclip.copy(prompt)
-                print("✅ Copied to clipboard!")
-            except ImportError:
-                print("⚠️  pyperclip not installed. Install with: pip install pyperclip")
-                print("📋 You can manually copy the prompt above.")
+        # Options for what to do next
+        print("\n📋 What would you like to do?")
+        print("1. Save prompt to file")
+        print("2. Copy to clipboard")
+        print("3. Both")
+        print("4. Return to menu")
+        
+        choice = input("\nSelect option (1-4): ").strip()
+        
+        if choice in ['1', '3']:
+            self.save_prompt_to_file(prompt)
+        
+        if choice in ['2', '3']:
+            self.copy_to_clipboard(prompt)
     
-    def save_to_file(self):
-        """Save prompt to a file"""
-        filename = input("Enter filename (e.g., 'my_prompt.txt'): ").strip()
+    def save_prompt_to_file(self, prompt: str):
+        """Save the constructed prompt to a file"""
+        filename = input("Enter filename (e.g., 'my_prompt.md'): ").strip()
         if not filename:
-            filename = "prompt.txt"
+            filename = "constructed_prompt.md"
         
-        prompt = self.generate_final_prompt()
+        if not filename.endswith('.md'):
+            filename += '.md'
         
+        # Save to both outputs and full_prompts folder
         try:
-            filepath = f"/mnt/user-data/outputs/{filename}"
-            with open(filepath, 'w') as f:
+            # Save to outputs for user download
+            output_path = Path("/mnt/user-data/outputs") / filename
+            with open(output_path, 'w', encoding='utf-8') as f:
                 f.write(prompt)
-            print(f"✅ Prompt saved to {filepath}")
+            print(f"✅ Prompt saved to: {output_path}")
+            
+            # Also save to full_prompts folder for reuse
+            save_to_library = input("Also save to prompt library for future use? (y/n): ").strip().lower()
+            if save_to_library == 'y':
+                description = input("Enter a description for this prompt: ").strip()
+                if description:
+                    prompt_with_desc = f"<!-- description: {description} -->\n\n{prompt}"
+                else:
+                    prompt_with_desc = prompt
+                
+                library_path = self.prompts_folder / filename
+                with open(library_path, 'w', encoding='utf-8') as f:
+                    f.write(prompt_with_desc)
+                print(f"✅ Also saved to library: {library_path}")
+        
         except Exception as e:
             print(f"❌ Error saving file: {e}")
     
-    def load_from_file(self):
-        """Load prompt from a file"""
-        filename = input("Enter filename to load: ").strip()
+    def copy_to_clipboard(self, prompt: str):
+        """Copy prompt to clipboard"""
+        try:
+            import pyperclip
+            pyperclip.copy(prompt)
+            print("✅ Copied to clipboard!")
+        except ImportError:
+            print("⚠️  pyperclip not installed. Install with: pip install pyperclip --break-system-packages")
+            print("📋 You can manually copy the prompt above.")
+    
+    def load_prompt_from_file(self):
+        """Load a full prompt from the library"""
+        print("\n📂 Loading Prompt from Library")
+        print("-" * 60)
+        
+        # List available prompts
+        prompts = list(self.prompts_folder.glob("*.md"))
+        
+        if not prompts:
+            print("No saved prompts found in library.")
+            return
+        
+        print("Available prompts:")
+        for i, prompt_file in enumerate(sorted(prompts), 1):
+            # Try to get description
+            component = self.parse_markdown_component(prompt_file)
+            if component:
+                print(f"{i}. {component.name}")
+                print(f"   └─ {component.description}")
+        
+        print("-" * 60)
+        
+        choice = input(f"\nSelect prompt (1-{len(prompts)}): ").strip()
         
         try:
-            with open(filename, 'r') as f:
-                content = f.read()
-            
-            # Simple parsing - just load as task for now
-            self.components.task = content
-            print("✅ Prompt loaded successfully!")
-        except FileNotFoundError:
-            print(f"❌ File '{filename}' not found.")
-        except Exception as e:
-            print(f"❌ Error loading file: {e}")
+            idx = int(choice) - 1
+            if 0 <= idx < len(prompts):
+                prompt_file = sorted(prompts)[idx]
+                with open(prompt_file, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                
+                # Remove description comment if present
+                content = re.sub(r'<!--\s*description:.*?-->\s*\n*', '', content, flags=re.IGNORECASE)
+                
+                print("\n" + "=" * 70)
+                print(" 📄 LOADED PROMPT ".center(70, "="))
+                print("=" * 70)
+                print()
+                print(content)
+                print()
+                print("=" * 70)
+                
+                # Offer to copy
+                copy_choice = input("\nCopy to clipboard? (y/n): ").strip().lower()
+                if copy_choice == 'y':
+                    self.copy_to_clipboard(content)
+        
+        except (ValueError, IndexError):
+            print("❌ Invalid selection.")
     
-    def clear_all(self):
-        """Clear all prompt components"""
-        confirm = input("Are you sure you want to clear all components? (y/n): ").strip().lower()
-        if confirm == 'y':
-            self.components = PromptComponents()
-            print("✅ All components cleared!")
+    def browse_edit_components(self):
+        """Browse and edit component library"""
+        while True:
+            print("\n📚 Browse/Edit Components")
+            print("-" * 40)
+            print("1. View Role components")
+            print("2. View Task components")
+            print("3. View Context components")
+            print("4. View Constraints components")
+            print("5. View Examples components")
+            print("6. View Output Format components")
+            print("7. View Tone components")
+            print("8. Add new component")
+            print("9. Delete component")
+            print("10. Back to main menu")
+            print("-" * 40)
+            
+            choice = input("Select option (1-10): ").strip()
+            
+            if choice == '10':
+                break
+            elif choice in ['1', '2', '3', '4', '5', '6', '7']:
+                component_types = ['Role', 'Task', 'Context', 'Constraints', 'Examples', 'Output Format', 'Tone']
+                comp_type = component_types[int(choice) - 1]
+                self.view_components_in_folder(comp_type)
+            elif choice == '8':
+                self.add_new_component()
+            elif choice == '9':
+                self.delete_component()
+    
+    def view_components_in_folder(self, component_type: str):
+        """View all components in a folder"""
+        folder_name = component_type.lower().replace(" ", "_")
+        components = self.load_components_from_folder(folder_name)
+        
+        print(f"\n📁 {component_type} Components")
+        print("=" * 60)
+        
+        if not components:
+            print("No components found.")
+        else:
+            for comp in components:
+                print(f"\n📄 {comp.name}")
+                print(f"Description: {comp.description}")
+                print(f"File: {comp.file_path}")
+                print("-" * 60)
+    
+    def add_new_component(self):
+        """Add a new component to the library"""
+        print("\n➕ Add New Component")
+        print("-" * 40)
+        print("Select component type:")
+        for i, comp_type in enumerate(self.component_folders.values(), 1):
+            print(f"{i}. {comp_type}")
+        print("-" * 40)
+        
+        choice = input(f"Select type (1-{len(self.component_folders)}): ").strip()
+        
+        try:
+            idx = int(choice) - 1
+            component_type = list(self.component_folders.values())[idx]
+            
+            content = self.get_input(f"Enter {component_type} content", multiline=True)
+            if content:
+                self.save_custom_component(component_type, content)
+        except (ValueError, IndexError):
+            print("❌ Invalid selection.")
+    
+    def delete_component(self):
+        """Delete a component from the library"""
+        print("\n🗑️  Delete Component")
+        print("-" * 40)
+        print("Select component type:")
+        for i, comp_type in enumerate(self.component_folders.values(), 1):
+            print(f"{i}. {comp_type}")
+        print("-" * 40)
+        
+        choice = input(f"Select type (1-{len(self.component_folders)}): ").strip()
+        
+        try:
+            idx = int(choice) - 1
+            component_type = list(self.component_folders.values())[idx]
+            folder_name = list(self.component_folders.keys())[idx]
+            
+            components = self.load_components_from_folder(folder_name)
+            
+            if not components:
+                print("No components found to delete.")
+                return
+            
+            print(f"\n{component_type} components:")
+            for i, comp in enumerate(components, 1):
+                print(f"{i}. {comp.name} - {comp.description}")
+            
+            del_choice = input(f"\nSelect component to delete (1-{len(components)}): ").strip()
+            del_idx = int(del_choice) - 1
+            
+            if 0 <= del_idx < len(components):
+                confirm = input(f"Delete '{components[del_idx].name}'? (y/n): ").strip().lower()
+                if confirm == 'y':
+                    os.remove(components[del_idx].file_path)
+                    print(f"✅ Deleted: {components[del_idx].name}")
+        
+        except (ValueError, IndexError):
+            print("❌ Invalid selection.")
+        except Exception as e:
+            print(f"❌ Error deleting component: {e}")
     
     def show_help(self):
         """Display help and tips"""
         print("\n" + "=" * 70)
-        print(" 💡 PROMPT BUILDING TIPS ".center(70))
+        print(" 💡 PROMPT BUILDER HELP ".center(70))
         print("=" * 70)
         print("""
-1. BE SPECIFIC: Clear, detailed prompts get better results
-   ❌ "Write about dogs"
-   ✅ "Write a 500-word article about dog training for first-time owners"
+COMPONENT-BASED SYSTEM:
+This tool uses pre-built markdown components stored in organized folders.
+Each component is a reusable piece that you can mix and match.
 
-2. PROVIDE CONTEXT: Help the AI understand your needs
-   - Background information
-   - Target audience
-   - Purpose of the content
+FOLDER STRUCTURE:
+- prompt_components/
+  ├── role/           (Who should the AI be?)
+  ├── task/           (What should be done?)
+  ├── context/        (Background information)
+  ├── constraints/    (Rules and limitations)
+  ├── examples/       (Input/output examples)
+  ├── output_format/  (How to structure responses)
+  ├── tone/           (Communication style)
+  └── full_prompts/   (Complete saved prompts)
 
-3. SET CONSTRAINTS: Define boundaries and requirements
-   - Length limits
-   - Style requirements
-   - What to avoid
+COMPONENT FORMAT:
+Each markdown file should start with a description:
+<!-- description: Your description here -->
 
-4. USE EXAMPLES: Show what you want
-   - Input/output examples
-   - Style examples
-   - Format examples
+WORKFLOW:
+1. Start New Prompt → Choose template → Select components
+2. Review constructed prompt
+3. Save and/or copy to clipboard
+4. Reuse components in future prompts
 
-5. SPECIFY OUTPUT FORMAT: Tell the AI how to structure the response
-   - JSON, markdown, bullet points
-   - Step-by-step instructions
-   - Table format
-
-6. DEFINE TONE: Set the right voice
-   - Professional, casual, technical
-   - Formal, friendly, persuasive
-
-7. ITERATE: Refine your prompt based on results
-   - Start simple, add details
-   - Edit and adjust components
+TIPS:
+✓ Build a library of reusable components
+✓ Use descriptive names and descriptions
+✓ Combine multiple context/constraints/examples
+✓ Save successful prompts for future reference
+✓ Edit and refine components over time
         """)
         print("=" * 70)
     
@@ -461,29 +684,22 @@ class PromptBuilder:
         """Main application loop"""
         self.clear_screen()
         self.display_header()
-        print("Welcome! Build better prompts with this interactive tool.\n")
+        print("Welcome! Build prompts from reusable markdown components.\n")
+        print(f"Components folder: {self.base_path}")
         
         while True:
             self.display_menu()
-            choice = input("\nSelect an option (1-9): ").strip()
+            choice = input("\nSelect an option (1-5): ").strip()
             
             if choice == "1":
                 self.start_new_prompt()
             elif choice == "2":
-                self.load_from_file()
+                self.load_prompt_from_file()
             elif choice == "3":
-                self.view_current_prompt()
+                self.browse_edit_components()
             elif choice == "4":
-                self.edit_components()
-            elif choice == "5":
-                self.display_final_prompt()
-            elif choice == "6":
-                self.save_to_file()
-            elif choice == "7":
-                self.clear_all()
-            elif choice == "8":
                 self.show_help()
-            elif choice == "9":
+            elif choice == "5":
                 print("\n👋 Thanks for using Prompt Builder! Goodbye!")
                 break
             else:
@@ -492,10 +708,20 @@ class PromptBuilder:
             input("\nPress Enter to continue...")
 
 
-if __name__ == "__main__":
-    builder = PromptBuilder()
+
+
+def main():
+    """Entry point for the application"""
+    # Allow custom base path via command line argument
+    base_path = sys.argv[1] if len(sys.argv) > 1 else None
+    
+    builder = PromptBuilder(base_path)
     try:
         builder.run()
     except KeyboardInterrupt:
         print("\n\n👋 Goodbye!")
         sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
