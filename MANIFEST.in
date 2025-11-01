@@ -1,0 +1,5 @@
+include README.md
+include LICENSE.md
+include USER_GUIDE.md
+include COMPONENT_LIBRARY.md
+recursive-include prompt_components *.md
